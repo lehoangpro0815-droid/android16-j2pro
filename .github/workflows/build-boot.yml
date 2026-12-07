@@ -47,7 +47,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ca-certificates curl device-tree-compiler \
-            flex gzip libelf-dev libssl-dev python3 unzip zip
+            file flex gzip libelf-dev libssl-dev python2 python3 unzip zip
+          # 3.18 kernel scripts still use python2; map python2 explicitly
+          sudo ln -sf /usr/bin/python2.7 /usr/bin/python2 || true
 
       - name: Set up Rust (aarch64-musl)
         run: |
@@ -101,7 +103,8 @@ jobs:
           set -euxo pipefail
           export PATH="$PWD/tc/bin:$PATH"
           cd kernel
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" Image.gz
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
+            HOSTCFLAGS="-fcommon -Wno-error" Image.gz
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 
