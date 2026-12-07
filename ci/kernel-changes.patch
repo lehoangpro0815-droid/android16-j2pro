@@ -5,14 +5,18 @@ Upstream: https://github.com/geckyn/android_kernel_samsung_msm8917_64
 Branch:   lineage-17.1-64
 Commit:   a5ca5d08ebbb559944e6661f54e7decdcd167bd6
 
-Only one source change is applied (a typo in the camera driver include path):
+Source changes applied by CI (camera include paths only):
 
---- a/drivers/media/platform/msm/camera_v2/Makefile
-+++ b/drivers/media/platform/msm/camera_v2/Makefile
-@@
--ccflags-y += -Idrivers/media/platform/msm/camera_v2/isps
-+ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
-+subdir-ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
+Every Makefile under drivers/media/platform/msm/camera_v2 is patched:
+
+  sed -i -e 's#camera_v2/isps#camera_v2/isp#' \
+         -e 's/^ccflags-y/subdir-ccflags-y/' <Makefile>
+
+Rationale:
+  * "isps" is a typo; the directory is "isp" (msm_isp.h lives there).
+  * ccflags-y does not propagate into subdirectories in kbuild, so
+    #include "msm_camera_i2c.h" from sensor/msm_sensor.h was not found when
+    building sensor/io/*.o. subdir-ccflags-y propagates the -I paths.
 
 Build-time flags that are not source changes:
 
@@ -20,7 +24,7 @@ Build-time flags that are not source changes:
   CROSS_COMPILE=aarch64-linux-android-
   CC=aarch64-linux-android-gcc          # bypass Samsung's warning-as-error wrapper
   HOSTCFLAGS="-fcommon -Wno-error"      # host dtc with modern GCC
-  KCFLAGS="-Wno-undef -I.../camera_v2/isp"   # -Wundef guard + camera header path
+  KCFLAGS="-Wno-undef"                  # CONFIG_MEMCG_FORCE_USE_VM_SWAPPINESS guard
   make ... Image.gz
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment
