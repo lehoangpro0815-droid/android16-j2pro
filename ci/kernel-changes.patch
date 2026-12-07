@@ -36,7 +36,14 @@ Build-time flags that are not source changes:
   CROSS_COMPILE=aarch64-linux-android-
   CC=aarch64-linux-android-gcc          # bypass Samsung's warning-as-error wrapper
   HOSTCFLAGS="-fcommon -Wno-error"      # host dtc with modern GCC
-  KCFLAGS="-Wno-undef -I$PWD"           # -Wundef guard + kernel root on include path
+  KCFLAGS="-Wno-undef -I$PWD \
+           -I$PWD/drivers/video/msm -I$PWD/drivers/video/msm/msm_dba \
+           -I$PWD/drivers/video/msm/mdss -I$PWD/drivers/usb/gadget/function"
+
+Configuration change: CONFIG_SND_RAWMIDI is disabled because this kernel tree is
+missing drivers/usb/gadget/function/u_f.h while drivers/usb/gadget/android.c
+includes function/f_midi.c whenever CONFIG_SND_RAWMIDI is set. MIDI-over-USB is
+not used by this device.
   make ... Image.gz
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment

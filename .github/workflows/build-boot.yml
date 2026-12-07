@@ -96,7 +96,8 @@ jobs:
             --enable SECURITY_SELINUX_BOOTPARAM \
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
-            --disable DEBUG_INFO
+            --disable DEBUG_INFO \
+            --disable SND_RAWMIDI
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
           # Fix broken camera include paths in this kernel tree:
           #  - Makefile points at "isps" instead of "isp"
@@ -146,7 +147,7 @@ jobs:
           cd kernel
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
             CC="${CROSS_COMPILE}gcc" \
-            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef -I$PWD" Image.gz
+            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef -I$PWD -I$PWD/drivers/video/msm -I$PWD/drivers/video/msm/msm_dba -I$PWD/drivers/video/msm/mdss -I$PWD/drivers/usb/gadget/function" Image.gz
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 
