@@ -2,8 +2,6 @@ name: Build Android 16 GSI flashable zip (J2 Pro / j2y18lte)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main, master]
 
 permissions:
   contents: read

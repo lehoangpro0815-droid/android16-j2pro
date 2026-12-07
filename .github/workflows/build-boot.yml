@@ -85,6 +85,9 @@ jobs:
           ./scripts/config --file .config \
             --enable MEMCG \
             --enable MEMCG_KMEM \
+            --enable MEMCG_SWAP \
+            --enable MEMCG_SWAP_ENABLED \
+            --enable MEMCG_FORCE_USE_VM_SWAPPINESS \
             --enable CGROUP_DEVICE \
             --enable CPUSETS \
             --enable SYSVIPC \
@@ -104,7 +107,8 @@ jobs:
           export PATH="$PWD/tc/bin:$PATH"
           cd kernel
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
-            HOSTCFLAGS="-fcommon -Wno-error" Image.gz
+            CC="${CROSS_COMPILE}gcc" \
+            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef" Image.gz
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 
