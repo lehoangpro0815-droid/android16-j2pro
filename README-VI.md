@@ -12,7 +12,7 @@ Repo này tự động build bằng **GitHub Actions**:
 ## Cách build
 
 1. Vào tab **Actions** của repo.
-2. Chọn workflow → **Run workflow** → nhánh `main`.
+2. Chọn workflow → **Run workflow** → nhánh `master`.
 3. Đợi ~30–60 phút.
 4. Tải artifact:
    - `j2pro-android16-boot` → `boot.img`, `rikka-os-j2y18lte.zip`
@@ -22,18 +22,47 @@ Repo này tự động build bằng **GitHub Actions**:
 
 Sao lưu trước bằng TWRP: **Backup → Boot, System, Data**.
 
-1. Chép 2 file zip vào bộ nhớ trong.
-2. TWRP → **Install** → chọn `rikka-os-j2y18lte.zip` (flash boot).
-3. TWRP → **Install** → chọn `android16-gsi-j2y18lte.zip` (flash system, mất ~5–10 phút).
-4. **Wipe → Format Data** (bắt buộc nếu trước đó là Android 7.1 có mã hoá).
-5. Reboot System.
+Chuẩn bị 3 file trên bộ nhớ trong:
+- `rikka-os-j2y18lte.zip` (boot/kernel + init)
+- `android16-gsi-j2y18lte.zip` (system Android 16)
+- `vendor.img` (tự tạo từ máy — xem mục dưới, **không** tải từ repo)
+
+Thứ tự đúng (quan trọng):
+
+1. TWRP → **Wipe → Format Data** → gõ `yes`.
+   (Format Data xoá luôn `/data/vendor.img`, nên phải làm bước này trước.)
+2. TWRP → **Install** → `rikka-os-j2y18lte.zip` (ghi boot).
+3. TWRP → **Install** → `android16-gsi-j2y18lte.zip` (ghi system, ~5–10 phút).
+4. Đẩy vendor vào `/data` (sau khi đã Format Data):
+   ```sh
+   adb push vendor.img /data/vendor.img
+   adb shell chmod 644 /data/vendor.img
+   adb shell sync
+   ```
+5. **Reboot → System**.
 
 Nếu muốn ADB ngay từ đầu: bật trong TWRP, dùng `adb logcat`/`adb shell` để xem log.
+
+## Tự tạo `vendor.img` từ chính máy
+
+`vendor.img` chứa blob độc quyền Samsung/Qualcomm nên **không được phát hành**.
+Cách tạo (khi máy còn ROM cũ, ví dụ LineageOS 21):
+
+```sh
+# Trong TWRP shell: chép vendor đang dùng ra bộ nhớ trong
+adb shell "mkdir -p /sdcard/vendor_root && cp -a /system_root/system/vendor/. /sdcard/vendor_root/"
+adb pull /sdcard/vendor_root ./vendor_root
+
+# Trên PC (Linux) đóng gói thành ext4, không journal, label vendor
+mke2fs -t ext4 -b 4096 -L vendor -O ^has_journal -d vendor_root vendor.img 512M
+```
+
+Nếu vendor của bạn lớn hơn 512 MB, tăng số cuối cho phù hợp.
 
 ## Giới hạn đã biết
 
 - Repo gốc ghi **Display Output: In Progress**, **Audio: In Progress** → chưa phải ROM dùng hằng ngày.
-- `init` của repo cần `/data/vendor.img` (vendor Android 9 / VNDK 28 đã patch) để có camera/gralloc/audio.
+- `init` của repo cần `/data/vendor.img` (ở đây lấy vendor VNDK 34 từ LineageOS 21 của máy) để có camera/gralloc/audio.
   Chưa có file này thì máy có thể chỉ lên tới ADB + framebuffer, không có UI đầy đủ.
 - Máy thực tế là **SM-J250G**, repo gốc ghi SM-J250F. Cùng SoC MSM8917, nhưng vẫn có rủi ro.
 - Kernel 64-bit build từ source Samsung/MSM8917; Wi-Fi/Bluetooth/camera có thể chưa hoạt động.

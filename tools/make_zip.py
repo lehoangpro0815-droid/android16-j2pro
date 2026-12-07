@@ -21,7 +21,7 @@ ui_print " "
 ui_print "=========================================="
 ui_print "       🌸 Installing Rikka OS 🌸         "
 ui_print "     Target: Samsung J2 Pro (j2y18lte)    "
-ui_print "          Pure Rust Native OS             "
+ui_print "      Android 16 GSI + Rust init           "
 ui_print "=========================================="
 ui_print " "
 
@@ -60,8 +60,8 @@ sync
 
 ui_print " "
 ui_print "=========================================="
-ui_print "  🌸 Rikka OS Installed Successfully! 🌸 "
-ui_print "  Reboot system to start Rikka OS.        "
+ui_print "  🌸 Boot image flashed successfully! 🌸  "
+ui_print "  Now flash the GSI zip, then reboot.     "
 ui_print "=========================================="
 ui_print " "
 exit 0
