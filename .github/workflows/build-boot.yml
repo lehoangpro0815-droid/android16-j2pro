@@ -98,6 +98,8 @@ jobs:
             --enable IKCONFIG_PROC \
             --disable DEBUG_INFO
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+          # Fix typo in this kernel tree: camera Makefile points at "isps" instead of "isp"
+          sed -i 's#camera_v2/isps#camera_v2/isp#' drivers/media/platform/msm/camera_v2/Makefile
           echo "--- important options ---"
           grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER)=" .config || true
 

@@ -1,0 +1,45 @@
+name: Inspect Android 16 GSI contents
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GSI_URL: https://dl.google.com/developers/android/baklava/images/gsi/aosp_arm64-exp-BP4A.251205.006-14401865-2171cf0e.zip
+
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl unzip e2fsprogs
+      - name: Download and unpack
+        run: |
+          set -euxo pipefail
+          curl -L --fail --retry 3 -o gsi.zip "$GSI_URL"
+          unzip -o gsi.zip -d work
+          IMG=$(find work -name system.img | head -1)
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          file "$IMG"
+      - name: Dump image details with debugfs
+        run: |
+          set -euxo pipefail
+          echo "===== build.prop ====="
+          debugfs -R "cat /system/build.prop" "$IMG" 2>/dev/null | grep -E "ro.build.version|ro.product.cpu.abilist|ro.vndk|ro.product.device|ro.build.type" || true
+          echo "===== /system/lib (32-bit) ====="
+          debugfs -R "ls -l /system/lib" "$IMG" 2>/dev/null | head -20 || true
+          echo "===== /system/lib64 ====="
+          debugfs -R "ls -l /system/lib64" "$IMG" 2>/dev/null | head -10 || true
+          echo "===== linkers ====="
+          debugfs -R "ls -l /system/bin/linker" "$IMG" 2>/dev/null || true
+          debugfs -R "ls -l /system/bin/linker64" "$IMG" 2>/dev/null || true
+          echo "===== /system/apex ====="
+          debugfs -R "ls /system/apex" "$IMG" 2>/dev/null || true
+          echo "===== root dirs ====="
+          debugfs -R "ls /system" "$IMG" 2>/dev/null | head -20 || true
