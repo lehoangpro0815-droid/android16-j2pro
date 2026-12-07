@@ -1,0 +1,12 @@
+[build]
+target = "armv7-unknown-linux-musleabi"
+
+[target.armv7-unknown-linux-musleabi]
+rustflags = ["-C", "link-self-contained=yes", "-C", "linker=rust-lld"]
+
+[target.armv7-unknown-linux-musleabihf]
+rustflags = ["-C", "link-self-contained=yes", "-C", "linker=rust-lld"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "link-self-contained=yes", "-C", "linker=rust-lld"]
+

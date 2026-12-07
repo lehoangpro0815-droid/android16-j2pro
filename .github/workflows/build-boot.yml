@@ -1,0 +1,143 @@
+name: Build Android 16 boot image (J2 Pro / j2y18lte)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARCH: arm64
+  CROSS_COMPILE: aarch64-linux-android-
+  KERNEL_REPO: https://github.com/geckyn/android_kernel_samsung_msm8917_64
+  KERNEL_BRANCH: lineage-17.1-64
+  KERNEL_DEFCONFIG: j4primelte_defconfig
+  TC_REPO: https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9
+  TC_BRANCH: lineage-19.1
+
+jobs:
+  build-boot:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install host tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates curl device-tree-compiler \
+            flex gzip libelf-dev libssl-dev python3 unzip zip
+
+      - name: Set up Rust (aarch64-musl)
+        run: |
+          set -euxo pipefail
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            . "$HOME/.cargo/env"
+          fi
+          rustup update stable --no-self-update || true
+          rustup target add aarch64-unknown-linux-musl
+          rustc --version
+          cargo --version
+
+      - name: Clone 64-bit MSM8917 kernel
+        run: |
+          set -euxo pipefail
+          git clone --depth=1 --single-branch -b "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          git -C kernel log -1 --oneline
+
+      - name: Clone AArch64 GCC 4.9 prebuilt
+        run: |
+          set -euxo pipefail
+          git clone --depth=1 --single-branch -b "$TC_BRANCH" "$TC_REPO" tc
+          test -x tc/bin/aarch64-linux-android-gcc
+          tc/bin/aarch64-linux-android-gcc --version | head -1
+
+      - name: Configure kernel (Samsung MSM8917, arm64)
+        run: |
+          set -euxo pipefail
+          export PATH="$PWD/tc/bin:$PATH"
+          cd kernel
+          make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" "$KERNEL_DEFCONFIG"
+          ./scripts/config --file .config \
+            --enable MEMCG \
+            --enable MEMCG_KMEM \
+            --enable CGROUP_DEVICE \
+            --enable CPUSETS \
+            --enable SYSVIPC \
+            --enable POSIX_MQUEUE \
+            --enable SECCOMP_FILTER \
+            --enable SECURITY_SELINUX_BOOTPARAM \
+            --enable IKCONFIG \
+            --enable IKCONFIG_PROC \
+            --disable DEBUG_INFO
+          make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+          echo "--- important options ---"
+          grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER)=" .config || true
+
+      - name: Build kernel Image.gz
+        run: |
+          set -euxo pipefail
+          export PATH="$PWD/tc/bin:$PATH"
+          cd kernel
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" Image.gz
+          ls -lh arch/arm64/boot/Image.gz
+          file arch/arm64/boot/Image.gz
+
+      - name: Build custom init (PID 1, Rust, aarch64-musl)
+        run: |
+          set -euxo pipefail
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          cargo build --bin android16_boot --target aarch64-unknown-linux-musl --release
+          file target/aarch64-unknown-linux-musl/release/android16_boot
+          ls -lh target/aarch64-unknown-linux-musl/release/android16_boot
+
+      - name: Pack boot.img and TWRP flashable zip
+        run: |
+          set -euxo pipefail
+          python3 tools/build_android16_boot.py \
+            --kernel kernel/arch/arm64/boot/Image.gz \
+            --dtb dtb.img \
+            --init target/aarch64-unknown-linux-musl/release/android16_boot \
+            --boot-out build/boot.img
+          python3 tools/make_zip.py
+          ls -lh build
+          python3 - <<'EOF'
+          import struct
+          d = open("build/boot.img", "rb").read()
+          v = struct.unpack_from("<10I", d, 8)
+          print("boot img header:", dict(zip(
+              "kernel_size kernel_addr ramdisk_size ramdisk_addr second_size second_addr tags_addr page_size dt_size os_version".split(), v)))
+          print("kernel is gzip (Image.gz):", d[2048:2050] == b"\x1f\x8b")
+          EOF
+
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: j2pro-android16-boot
+          if-no-files-found: error
+          path: |
+            build/boot.img
+            build/rikka-os-j2y18lte.zip
+            build/boot_ramdisk.cpio.gz

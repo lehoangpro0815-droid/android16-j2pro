@@ -1,0 +1,155 @@
+name: Build Android 16 GSI flashable zip (J2 Pro / j2y18lte)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gsi-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Latest stable AOSP Android 16 (Baklava) arm64 GSI
+  GSI_URL: https://dl.google.com/developers/android/baklava/images/gsi/aosp_arm64-exp-BP4A.251205.006-14401865-2171cf0e.zip
+  # /dev/block/mmcblk0p45 (system) on SM-J250G / j2y18lte
+  SYSTEM_PART_BYTES: "3514826752"
+
+jobs:
+  build-gsi:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl python3 unzip zip android-sdk-libsparse-utils e2fsprogs
+
+      - name: Download Android 16 GSI
+        run: |
+          set -euxo pipefail
+          curl -L --fail --retry 3 -o gsi.zip "$GSI_URL"
+          ls -lh gsi.zip
+          unzip -l gsi.zip
+          mkdir -p work
+          unzip -o gsi.zip -d work
+          ls -lhR work | head -40
+
+      - name: Inspect / verify system image
+        run: |
+          set -euxo pipefail
+          IMG=$(find work -maxdepth 2 -name 'system.img' | head -1)
+          test -n "$IMG"
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          file "$IMG" || true
+          python3 - "$IMG" "$SYSTEM_PART_BYTES" <<'EOF'
+          import struct, sys, os
+          path, part = sys.argv[1], int(sys.argv[2])
+          with open(path, "rb") as f:
+              head = f.read(28)
+          if head[:4] == bytes.fromhex("3aff26ed"):
+              magic, major, minor, fhsz, chsz, blk, total, chunks, csum = struct.unpack("<IHHHHIIII", head)
+              size = blk * total
+              print(f"sparse image: block={blk} total_blocks={total} expanded={size} ({size/2**30:.2f} GiB)")
+          else:
+              size = os.path.getsize(path)
+              print(f"raw image: {size} ({size/2**30:.2f} GiB)")
+          print(f"system partition: {part} ({part/2**30:.2f} GiB)")
+          if size > part:
+              print(f"::error::GSI expands to {size} bytes, larger than the {part}-byte system partition")
+              sys.exit(1)
+          print("OK: GSI fits the system partition")
+          EOF
+
+      - name: Package TWRP flashable zip (sparse-aware)
+        run: |
+          set -euxo pipefail
+          IMG_NAME=$(basename "$IMG")
+          mkdir -p out/zip/META-INF/com/google/android
+          cp "$IMG" "out/zip/$IMG_NAME"
+
+          cat > out/zip/META-INF/com/google/android/update-binary <<'SCRIPT'
+          #!/sbin/sh
+          OUTFD=$2
+          ZIPFILE=$3
+          IMG_NAME=__IMG_NAME__
+
+          ui_print() {
+            if [ -n "$OUTFD" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
+              echo "ui_print $1" > "/proc/self/fd/$OUTFD"
+              echo "ui_print " > "/proc/self/fd/$OUTFD"
+            else
+              echo "$1"
+            fi
+          }
+
+          ui_print " "
+          ui_print "=========================================="
+          ui_print "   Android 16 GSI -> SM-J250G (j2y18lte)   "
+          ui_print "=========================================="
+
+          SYS=""
+          for p in /dev/block/bootdevice/by-name/system /dev/block/platform/soc/7824900.sdhci/by-name/system /dev/block/by-name/system; do
+            [ -e "$p" ] && SYS="$p" && break
+          done
+          if [ -z "$SYS" ]; then
+            ui_print "[-] system partition not found"; exit 1
+          fi
+          ui_print "[+] system partition: $SYS"
+
+          TMP=/sdcard/gsi_flash_tmp
+          rm -rf "$TMP"; mkdir -p "$TMP" || exit 1
+
+          ui_print "[+] Extracting $IMG_NAME ..."
+          unzip -o "$ZIPFILE" "$IMG_NAME" -d "$TMP" || { ui_print "[-] unzip failed"; exit 1; }
+
+          ui_print "[+] Writing image (sparse-aware, streams directly to partition)..."
+          if simg2img "$TMP/$IMG_NAME" "$SYS"; then
+            ui_print "[+] Sparse image converted and written."
+          else
+            ui_print "[!] simg2img failed, trying raw dd..."
+            dd if="$TMP/$IMG_NAME" of="$SYS" bs=4M || { ui_print "[-] dd failed"; exit 1; }
+          fi
+
+          sync
+          rm -rf "$TMP"
+          ui_print "[+] Done. Reboot to system."
+          exit 0
+          SCRIPT
+
+          sed -i "s/__IMG_NAME__/$IMG_NAME/g" out/zip/META-INF/com/google/android/update-binary
+          chmod +x out/zip/META-INF/com/google/android/update-binary
+          printf '# Dummy updater-script\n' > out/zip/META-INF/com/google/android/updater-script
+
+          (cd out/zip && zip -r -9 ../android16-gsi-j2y18lte.zip .)
+          ls -lh out/android16-gsi-j2y18lte.zip
+          sha256sum out/android16-gsi-j2y18lte.zip > out/android16-gsi-j2y18lte.zip.sha256
+
+      - name: Upload GSI zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: j2pro-android16-gsi
+          if-no-files-found: error
+          path: |
+            out/android16-gsi-j2y18lte.zip
+            out/android16-gsi-j2y18lte.zip.sha256

@@ -1,0 +1,51 @@
+# Build & target artifacts
+/target/
+/build/
+*.o
+*.a
+*.so
+*.elf
+*.bin
+*.img
+*.cpio*
+*.zip
+*.tar*
+*.gz
+*.deb
+
+# Raw test frames and memory dumps
+*.raw
+*.shm
+*.png
+*.jpg
+*.log
+*.txt.1
+
+# Qualcomm / Samsung vendor blobs & dumps
+vendor/
+tools/camera.msm8937.patched.so
+tools/gralloc.msm8937.so
+tools/adbd
+tools/sh
+tools/toybox
+tools/cam_bridge
+tools/test_cam*
+!tools/test_cam*.c
+tools/test_gralloc*
+!tools/test_gralloc*.c
+tools/test_get_cams
+!tools/test_get_cams.c
+tools/test_hmi
+!tools/test_hmi.c
+tools/test_media
+!tools/test_media.c
+tools/test_methods
+!tools/test_methods.c
+
+# Local editor & backups
+.vscode/
+.idea/
+*.swp
+*.bak*
+run*/
+tombstones*/
