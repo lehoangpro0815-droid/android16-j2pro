@@ -98,8 +98,10 @@ jobs:
             --enable IKCONFIG_PROC \
             --disable DEBUG_INFO
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
-          # Fix typo in this kernel tree: camera Makefile points at "isps" instead of "isp"
-          sed -i 's#camera_v2/isps#camera_v2/isp#' drivers/media/platform/msm/camera_v2/Makefile
+          # Fix broken camera include paths in this kernel tree (msm_isp.h needs -I.../isp)
+          CAM_MAKE=drivers/media/platform/msm/camera_v2/Makefile
+          sed -i 's#camera_v2/isps#camera_v2/isp#' "$CAM_MAKE"
+          echo 'subdir-ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp' >> "$CAM_MAKE"
           echo "--- important options ---"
           grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER)=" .config || true
 
@@ -110,7 +112,7 @@ jobs:
           cd kernel
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
             CC="${CROSS_COMPILE}gcc" \
-            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef" Image.gz
+            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef -I$PWD/drivers/media/platform/msm/camera_v2/isp" Image.gz
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 

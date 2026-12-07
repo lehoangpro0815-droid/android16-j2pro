@@ -12,6 +12,7 @@ Only one source change is applied (a typo in the camera driver include path):
 @@
 -ccflags-y += -Idrivers/media/platform/msm/camera_v2/isps
 +ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
++subdir-ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
 
 Build-time flags that are not source changes:
 
@@ -19,7 +20,7 @@ Build-time flags that are not source changes:
   CROSS_COMPILE=aarch64-linux-android-
   CC=aarch64-linux-android-gcc          # bypass Samsung's warning-as-error wrapper
   HOSTCFLAGS="-fcommon -Wno-error"      # host dtc with modern GCC
-  KCFLAGS="-Wno-undef"                  # CONFIG_MEMCG_FORCE_USE_VM_SWAPPINESS guard
+  KCFLAGS="-Wno-undef -I.../camera_v2/isp"   # -Wundef guard + camera header path
   make ... Image.gz
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment
