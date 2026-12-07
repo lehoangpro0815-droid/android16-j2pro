@@ -177,6 +177,9 @@ jobs:
       - name: Pack boot.img and TWRP flashable zip
         run: |
           set -euxo pipefail
+          ls -l dtb.img kernel/arch/arm64/boot/Image.gz
+          test -s kernel/arch/arm64/boot/Image.gz
+          test -s dtb.img
           python3 tools/build_android16_boot.py \
             --kernel kernel/arch/arm64/boot/Image.gz \
             --dtb dtb.img \
