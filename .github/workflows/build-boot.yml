@@ -114,6 +114,22 @@ jobs:
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 
+      - name: Record GPL source correspondence
+        run: |
+          set -euxo pipefail
+          mkdir -p build
+          cp kernel/.config build/kernel.config
+          {
+            echo "Linux kernel (GPL-2.0) source: $KERNEL_REPO"
+            echo "branch: $KERNEL_BRANCH"
+            echo "commit: $(git -C kernel rev-parse HEAD)"
+            echo "defconfig: $KERNEL_DEFCONFIG"
+            echo "config fragment: ci/kernel.fragment"
+            echo "changes: ci/kernel-changes.patch"
+            echo "toolchain: $TC_REPO @ $(git -C tc rev-parse HEAD)"
+            echo "builder commit: $GITHUB_SHA"
+          } | tee build/SOURCE-INFO.txt
+
       - name: Build custom init (PID 1, Rust, aarch64-musl)
         run: |
           set -euxo pipefail
@@ -150,3 +166,5 @@ jobs:
             build/boot.img
             build/rikka-os-j2y18lte.zip
             build/boot_ramdisk.cpio.gz
+            build/kernel.config
+            build/SOURCE-INFO.txt

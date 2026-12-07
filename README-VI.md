@@ -38,6 +38,20 @@ Nếu muốn ADB ngay từ đầu: bật trong TWRP, dùng `adb logcat`/`adb she
 - Máy thực tế là **SM-J250G**, repo gốc ghi SM-J250F. Cùng SoC MSM8917, nhưng vẫn có rủi ro.
 - Kernel 64-bit build từ source Samsung/MSM8917; Wi-Fi/Bluetooth/camera có thể chưa hoạt động.
 
+## Giấy phép / GPL (quan trọng)
+
+- **Kernel Linux là GPL-2.0.** Khi chia sẻ `boot.img`/zip flash, bắt buộc phải kèm
+  source tương ứng. Repo này công khai đầy đủ:
+  - Kernel gốc: `geckyn/android_kernel_samsung_msm8917_64` @ `a5ca5d08ebbb559944e6661f54e7decdcd167bd6`
+  - Thay đổi của mình: `ci/kernel-changes.patch`
+  - Cấu hình kernel: `ci/kernel.fragment` + `kernel.config` (CI upload kèm artifact)
+  - Lệnh build: `.github/workflows/build-boot.yml`
+- **Không đăng công khai `vendor.img`**: đây là blob độc quyền của Samsung/Qualcomm,
+  chỉ được tách từ chính máy của bạn và dùng cho máy đó.
+- GSI Android 16 là AOSP (Apache-2.0), tải nguyên bản từ Google, giữ nguyên notice.
+- Ghi công đầy đủ ở [`CREDITS.md`](CREDITS.md): OrkenSab (bring-up gốc),
+  geckyn (kernel 64-bit), LineageOS (toolchain), Google/AOSP (GSI).
+
 ## Cứu máy
 
 Boot gốc và recovery TWRP đã được dump sẵn (không nằm trong repo):
