@@ -105,6 +105,37 @@ jobs:
           find drivers/media/platform/msm/camera_v2 -name Makefile -print0 |
             xargs -0 sed -i -e 's#camera_v2/isps#camera_v2/isp#' -e 's/^ccflags-y/subdir-ccflags-y/'
           grep -c subdir-ccflags-y drivers/media/platform/msm/camera_v2/Makefile
+          # Fix trace headers that use TRACE_INCLUDE_PATH "." (breaks because
+          # define_trace.h resolves it relative to include/trace/)
+          python3 - <<'EOF'
+          import os, re
+          pat = re.compile(r'^(#define\s+TRACE_INCLUDE_PATH\s+)\.\s*$')
+          fixed = 0
+          for root, dirs, files in os.walk('.'):
+              if '/.git' in root:
+                  continue
+              for name in files:
+                  if not name.endswith(('.h', '.c')):
+                      continue
+                  path = os.path.join(root, name)
+                  try:
+                      with open(path, 'r', encoding='utf-8', errors='surrogateescape') as f:
+                          lines = f.readlines()
+                  except OSError:
+                      continue
+                  rel = os.path.dirname(path).lstrip('./') or '.'
+                  changed = False
+                  for i, line in enumerate(lines):
+                      m = pat.match(line.rstrip('\r\n'))
+                      if m:
+                          lines[i] = m.group(1) + rel + ('\r\n' if line.endswith('\r\n') else '\n')
+                          changed = True
+                  if changed:
+                      with open(path, 'w', encoding='utf-8', errors='surrogateescape') as f:
+                          f.writelines(lines)
+                      fixed += 1
+          print('normalized TRACE_INCLUDE_PATH in %d files' % fixed)
+          EOF
           echo "--- important options ---"
           grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER)=" .config || true
 
@@ -115,7 +146,7 @@ jobs:
           cd kernel
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
             CC="${CROSS_COMPILE}gcc" \
-            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef" Image.gz
+            HOSTCFLAGS="-fcommon -Wno-error" KCFLAGS="-Wno-undef -I$PWD" Image.gz
           ls -lh arch/arm64/boot/Image.gz
           file arch/arm64/boot/Image.gz
 

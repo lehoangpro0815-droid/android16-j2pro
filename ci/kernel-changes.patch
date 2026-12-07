@@ -18,13 +18,25 @@ Rationale:
     #include "msm_camera_i2c.h" from sensor/msm_sensor.h was not found when
     building sensor/io/*.o. subdir-ccflags-y propagates the -I paths.
 
+Trace headers: every file containing a line
+
+    #define TRACE_INCLUDE_PATH .
+
+is rewritten to
+
+    #define TRACE_INCLUDE_PATH <directory containing the file>
+
+because include/trace/define_trace.h resolves that path relative to
+include/trace/, which made "./<name>_trace.h" unresolvable (first failure:
+drivers/net/ethernet/msm/rndis_ipa_trace.h).
+
 Build-time flags that are not source changes:
 
   ARCH=arm64
   CROSS_COMPILE=aarch64-linux-android-
   CC=aarch64-linux-android-gcc          # bypass Samsung's warning-as-error wrapper
   HOSTCFLAGS="-fcommon -Wno-error"      # host dtc with modern GCC
-  KCFLAGS="-Wno-undef"                  # CONFIG_MEMCG_FORCE_USE_VM_SWAPPINESS guard
+  KCFLAGS="-Wno-undef -I$PWD"           # -Wundef guard + kernel root on include path
   make ... Image.gz
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment
