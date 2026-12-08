@@ -96,11 +96,7 @@ jobs:
             --enable SECURITY_SELINUX_BOOTPARAM \
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
-            --disable DEBUG_INFO \
-            --disable BATTERY_SAMSUNG \
-            --disable BATTERY_SAMSUNG_V2 \
-            --disable BATTERY_SWELLING \
-            --disable BATTERY_AGE_FORECAST
+            --disable DEBUG_INFO
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
           # Fix broken camera include paths in this kernel tree:
           #  - Makefile points at "isps" instead of "isp"
@@ -109,6 +105,24 @@ jobs:
           find drivers/media/platform/msm/camera_v2 -name Makefile -print0 |
             xargs -0 sed -i -e 's#camera_v2/isps#camera_v2/isp#' -e 's/^ccflags-y/subdir-ccflags-y/'
           grep -c subdir-ccflags-y drivers/media/platform/msm/camera_v2/Makefile
+          # sec_battery_probe() dereferences battery->pdata which is NULL when the
+          # device is registered without DT node and without platform data.
+          python3 - <<'EOF'
+          import io
+          p = 'drivers/battery/sec_battery.c'
+          src = io.open(p, encoding='utf-8').read()
+          needle = ('static int sec_battery_probe(struct platform_device *pdev)\n'
+                    '{\n')
+          guard = ('\tif (!pdev->dev.of_node && !dev_get_platdata(&pdev->dev)) {\n'
+                   '\t\tdev_err(&pdev->dev, "%s: no DT node / platform data\\n", __func__);\n'
+                   '\t\treturn -ENODEV;\n'
+                   '\t}\n')
+          assert needle in src, 'probe marker not found'
+          assert 'no DT node / platform data' not in src, 'already patched'
+          src = src.replace(needle, needle + guard, 1)
+          io.open(p, 'w', encoding='utf-8').write(src)
+          print('patched sec_battery_probe')
+          EOF
           # Fix trace headers that use TRACE_INCLUDE_PATH "." (breaks because
           # define_trace.h resolves it relative to include/trace/)
           python3 - <<'EOF'

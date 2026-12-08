@@ -16,8 +16,6 @@ CONFIG_SECURITY_SELINUX_BOOTPARAM=y
 CONFIG_IKCONFIG=y
 CONFIG_IKCONFIG_PROC=y
 # CONFIG_DEBUG_INFO is not set
-# Samsung battery driver segfaults in probe on the j2y18lte DT (np NULL):
-# CONFIG_BATTERY_SAMSUNG is not set
-# CONFIG_BATTERY_SAMSUNG_V2 is not set
-# CONFIG_BATTERY_SWELLING is not set
-# CONFIG_BATTERY_AGE_FORECAST is not set
+# NOTE: CONFIG_BATTERY_SAMSUNG stays enabled; drivers/battery/sec_battery.c is
+# patched instead (see ci/kernel-changes.patch) because disabling it removes
+# factory_mode/poweroff_charging symbols needed by other Samsung drivers.
