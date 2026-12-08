@@ -87,6 +87,9 @@ drivers/usb/gadget/android.c includes function/f_midi.c, which does
 #include "u_f.h".)
 
 No configuration values are changed apart from the ones listed in
-ci/kernel.fragment.
+ci/kernel.fragment. That fragment also enables the in-kernel lockup/hung-task
+detectors with panic-on-detection so a power-driver hang produces a ramoops
+stack trace during bring-up (runtime cmdline: hung_task_panic=1,
+softlockup_panic=1, hung_task_timeout_secs=30, initcall_debug).
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment

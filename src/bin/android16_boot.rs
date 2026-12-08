@@ -285,6 +285,53 @@ fn render_live_boot_console(fb: &mut fb::Framebuffer, elapsed: u32, max_timeout:
     fb.swap_buffers();
 }
 
+
+fn stage(name: &str) {
+    sys::log_kmsg(&format!("STAGE: {}", name));
+    let _ = std::fs::write("/data/boot_stage.txt", format!("{}\n", name));
+}
+
+/// This fork runs before the long system-patching phase. It persists the
+/// kernel log to /data and, if userspace never finishes, reboots to recovery
+/// so the log can be read from TWRP. Without it a hang during patching leaves
+/// no externally visible trace (no adbd in the ramdisk yet).
+fn start_early_watchdog() {
+    unsafe {
+        let pid = libc::fork();
+        if pid != 0 {
+            return;
+        }
+        let mut buf = vec![0u8; 4 * 1024 * 1024];
+        for tick in 0..90u32 {
+            if std::path::Path::new("/data/boot_completed").exists()
+                || std::path::Path::new("/data/early_watchdog_disable").exists()
+            {
+                libc::_exit(0);
+            }
+            let n = libc::klogctl(3, buf.as_mut_ptr() as *mut libc::c_char, buf.len() as libc::c_int);
+            if n > 0 {
+                let _ = std::fs::write("/data/boot_kmsg.txt", &buf[..n as usize]);
+            }
+            if tick >= 45 {
+                let _ = std::fs::write("/data/boot_stage.txt", "early_watchdog: rebooting to recovery\n");
+                libc::sync();
+                let cmd = CString::new("recovery").unwrap();
+                libc::syscall(
+                    libc::SYS_reboot,
+                    0xfee1deadu64 as libc::c_long,
+                    672274793 as libc::c_long,
+                    0xA1B2C3D4u64 as libc::c_long,
+                    cmd.as_ptr(),
+                );
+                libc::reboot(libc::RB_AUTOBOOT);
+                libc::_exit(0);
+            }
+            libc::sleep(2);
+        }
+        libc::_exit(0);
+    }
+}
+
 fn main() {
     sys::log_kmsg("==================================================");
     sys::log_kmsg("   ANDROID 16 TREBLE FIRST-STAGE BOOTLOADER       ");
@@ -336,6 +383,7 @@ fn main() {
     status_lines.push("[*] Android 16 First-Stage Init Started".to_string());
     status_lines.push("[+] Mounted /proc, /sys, /dev (tmpfs)".to_string());
     draw_status(&status_lines);
+    stage("display_ready");
 
     // Ensure block device directories exist
     let _ = std::fs::create_dir_all("/dev/block");
@@ -372,11 +420,14 @@ fn main() {
     } else {
         "/dev/mmcblk0p45"
     };
+    stage("system_mount_begin");
     let sys_mounted = mount(sys_dev, "/system_root", "ext4", libc::MS_RDONLY);
     if sys_mounted {
         status_lines.push("[+] Mounted Android 16 /system (ext4)".to_string());
+        stage("system_mounted");
     } else {
         status_lines.push("[!] FAILED to mount /system".to_string());
+        stage("system_mount_failed");
     }
     draw_status(&status_lines);
 
@@ -389,6 +440,8 @@ fn main() {
     let data_mounted = mount(data_dev, "/data", "ext4", 0);
     if data_mounted {
         status_lines.push("[+] Mounted /data (userdata)".to_string());
+        stage("data_mounted");
+        start_early_watchdog();
     } else {
         status_lines.push("[!] FAILED to mount /data".to_string());
     }
@@ -398,6 +451,7 @@ fn main() {
     setup_zram_swap(1610612736);
     status_lines.push("[+] Initialized 1.5GB ZRAM Swap".to_string());
     draw_status(&status_lines);
+    stage("zram_swap_ready");
 
     // 4. Setup loop device for Vendor
     if std::path::Path::new("/data/vendor.img").exists() {
@@ -419,6 +473,7 @@ fn main() {
         status_lines.push("[!] /data/vendor.img not found".to_string());
     }
     draw_status(&status_lines);
+    stage("vendor_loop_ready");
 
     // 5. Inspect Android 16 init binary architecture
     let init_path = "/system_root/system/bin/init";
@@ -1524,6 +1579,7 @@ fn main() {
 
     status_lines.push("[*] Chrooting into /system_root and starting /system/bin/init...".to_string());
     draw_status(&status_lines);
+    stage("patching_complete_chroot_begin");
 
     // 6. Attempt execution of Android 16 init
     unsafe {
@@ -2053,6 +2109,8 @@ fn main() {
             libc::close(nfd);
         }
 
+        stage("exec_android_init");
+        let _ = std::fs::write("/data/early_watchdog_disable", "1");
         let arg0 = CString::new("/system/bin/init").unwrap();
         let arg1 = CString::new("selinux_setup").unwrap();
         let argv = [arg0.as_ptr(), arg1.as_ptr(), std::ptr::null()];

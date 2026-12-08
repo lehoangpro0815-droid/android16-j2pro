@@ -64,7 +64,7 @@ def pack_boot(kernel_path, ramdisk_path, dtb_path, out_path, kernel_addr=0x80008
     tags_addr = 0x81e00000
     os_version = 0x20000196  # Android 16.0.0, 2025-06
     board_name = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    cmdline = "console=null androidboot.hardware=qcom msm_rtb.filter=0x237 ehci-hcd.park=3 androidboot.bootdevice=7824900.sdhci lpm_levels.sleep_disabled=1 androidboot.selinux=permissive loop.max_part=7 zswap.enabled=0 buildvariant=userdebug panic=0 rdinit=/init printk.devkmsg=on log_buf_len=4M audit=0"
+    cmdline = "console=null androidboot.hardware=qcom msm_rtb.filter=0x237 ehci-hcd.park=3 androidboot.bootdevice=7824900.sdhci lpm_levels.sleep_disabled=1 androidboot.selinux=permissive loop.max_part=7 zswap.enabled=0 buildvariant=userdebug panic=0 rdinit=/init printk.devkmsg=on log_buf_len=4M audit=0 initcall_debug hung_task_panic=1 softlockup_panic=1 hung_task_timeout_secs=30"
 
 
     with open(kernel_path, "rb") as f:
