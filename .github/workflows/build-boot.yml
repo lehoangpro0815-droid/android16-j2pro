@@ -114,6 +114,13 @@ jobs:
           sed -i -e '/brightness_packet_tx_cmds_dsi\.link_state = DSI_HS_MODE/d' \
                  -e '/panel_func\.samsung_mdnie_init = NULL/d' \
                  drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c
+          # get_scaled_level() is declared but never defined in this tree, so the
+          # panel would fail at vmlinux link. Map mdss 0..255 brightness straight
+          # onto the KTD3102 0..31 pulse range (MAX_BRIGHTNESS_IN_BLU is 32).
+          sed -i 's#vdd->scaled_level = get_scaled_level(vdd, ctrl->ndx);#vdd->scaled_level = (level * (MAX_BRIGHTNESS_IN_BLU - 1)) / 255;#' \
+                 drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c
+          grep -n 'vdd->scaled_level =' \
+                 drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c
           grep -c 'brightness_packet_tx_cmds_dsi\|samsung_mdnie_init' \
                  drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c || true
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" "$KERNEL_DEFCONFIG"

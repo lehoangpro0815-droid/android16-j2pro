@@ -44,6 +44,15 @@ optional features, so CI deletes them:
 Everything else (panel on/off, TFT PWM brightness via ktd3102) matches the
 local API. No behaviour change for the default brightness path.
 
+The driver also calls get_scaled_level(), which is declared in
+ss_dsi_panel_common.h but not defined anywhere in this tree, so vmlinux fails
+to link. CI substitutes a direct mapping of the mdss 0..255 brightness value
+onto the KTD3102 0..31 pulse range:
+
+  vdd->scaled_level = (level * (MAX_BRIGHTNESS_IN_BLU - 1)) / 255;
+
+(MAX_BRIGHTNESS_IN_BLU is 32 for this panel.)
+
 Configuration: the j4primelte default config is adjusted to the j2y18lte
 device tree (see ci/kernel.fragment). The stock j2y18lte DTB describes SM5703
 power hardware and an EA8061S panel, so the S2MU005 battery/charger/fuelgauge/
