@@ -202,6 +202,13 @@ jobs:
           find drivers/media/platform/msm/camera_v2 -name Makefile -print0 |
             xargs -0 sed -i -e 's#camera_v2/isps#camera_v2/isp#' -e 's/^ccflags-y/subdir-ccflags-y/'
           grep -c subdir-ccflags-y drivers/media/platform/msm/camera_v2/Makefile
+          # leds-ktd2692.c and sm5703_fled.c both define a global named
+          # assistive_light (int vs bool). Both drivers are built for j2y18lte,
+          # so the final link fails with "multiple definition of assistive_light".
+          # The ktd variable is only used inside its own file -> make it local.
+          sed -i 's/^int assistive_light = 0;$/static int assistive_light = 0;/' \
+            drivers/leds/leds-ktd2692.c
+          grep -n 'assistive_light = 0' drivers/leds/leds-ktd2692.c
           # Fix trace headers that use TRACE_INCLUDE_PATH "." (breaks because
           # define_trace.h resolves it relative to include/trace/)
           python3 - <<'EOF'

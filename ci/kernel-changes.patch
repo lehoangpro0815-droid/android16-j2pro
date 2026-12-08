@@ -5,7 +5,7 @@ Upstream: https://github.com/geckyn/android_kernel_samsung_msm8917_64
 Branch:   lineage-17.1-64
 Commit:   a5ca5d08ebbb559944e6661f54e7decdcd167bd6
 
-Source changes applied by CI (camera include paths only):
+Source changes applied by CI:
 
 Every Makefile under drivers/media/platform/msm/camera_v2 is patched:
 
@@ -17,6 +17,21 @@ Rationale:
   * ccflags-y does not propagate into subdirectories in kbuild, so
     #include "msm_camera_i2c.h" from sensor/msm_sensor.h was not found when
     building sensor/io/*.o. subdir-ccflags-y propagates the -I paths.
+
+drivers/leds/leds-ktd2692.c: the j2y18lte profile enables both
+CONFIG_LEDS_KTD2692 and CONFIG_FLED_SM5703. Each file defines a global
+assistive_light (int in ktd2692, bool in sm5703_fled), which the linker
+rejects as "multiple definition of 'assistive_light'". The ktd2692 symbol is
+only referenced inside that file, so:
+
+  sed -i 's/^int assistive_light = 0;$/static int assistive_light = 0;/' \
+         drivers/leds/leds-ktd2692.c
+
+drivers/video/msm/mdss/samsung/{Kconfig,Makefile}: the stock j2y18lte DT
+selects ss_dsi_panel_S6D78A0_BV050SQM_QHD (qcom,dsi-pref-prim-pan), and the
+driver source exists in the tree but was never wired into the Samsung panel
+build. CI appends a PANEL_S6D78A0_BV050SQM_QHD Kconfig symbol and the matching
+obj-y line to the Makefile.
 
 Configuration: the j4primelte default config is adjusted to the j2y18lte
 device tree (see ci/kernel.fragment). The stock j2y18lte DTB describes SM5703
@@ -53,6 +68,5 @@ drivers/usb/gadget/android.c includes function/f_midi.c, which does
 
 No configuration values are changed apart from the ones listed in
 ci/kernel.fragment.
-  make ... Image.gz
 
 Configuration: arch/arm64/configs/j4primelte_defconfig + ci/kernel.fragment
