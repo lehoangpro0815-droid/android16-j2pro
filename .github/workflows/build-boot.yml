@@ -121,12 +121,14 @@ jobs:
             --enable MUIC_PINCTRL \
             --enable MUIC_SLAVE_MODE_CONTROL_VBUS \
             --enable PANEL_EA8061S_AMS498QV01_QHD \
+            --enable PANEL_S6D78A0_BV050SQM_QHD \
             --disable PANEL_HX83102D_BS060WKM_HDP \
             --disable PANEL_S6D7AT0B01_BS060WKM_HDP \
             --disable PANEL_S6D7AT0B01_PM6003XB1_HDP \
             --enable TOUCHSCREEN_IST30XXH \
             --disable TOUCHSCREEN_SEC_INCELL_TS \
             --enable KEYBOARD_ABOV_TOUCH_T316 \
+            --enable TOUCHKEY_GRIP \
             --disable SENSORS_CM36686 \
             --enable SENSORS_K2HH \
             --enable SENSORS_STK3013 \
@@ -152,6 +154,7 @@ jobs:
               'CONFIG_MUIC_UNIVERSAL': 'y',
               'CONFIG_MUIC_UNIVERSAL_SM5703': 'y',
               'CONFIG_PANEL_EA8061S_AMS498QV01_QHD': 'y',
+              'CONFIG_PANEL_S6D78A0_BV050SQM_QHD': 'y',
               'CONFIG_TOUCHSCREEN_IST30XXH': 'y',
               'CONFIG_SM5703_VIBRATOR': 'y',
               'CONFIG_LEDS_KTD2692': 'y',
@@ -177,6 +180,28 @@ jobs:
           find drivers/media/platform/msm/camera_v2 -name Makefile -print0 |
             xargs -0 sed -i -e 's#camera_v2/isps#camera_v2/isp#' -e 's/^ccflags-y/subdir-ccflags-y/'
           grep -c subdir-ccflags-y drivers/media/platform/msm/camera_v2/Makefile
+          # The stock j2y18lte DT selects ss_dsi_panel_S6D78A0_BV050SQM_QHD
+          # (qcom,dsi-pref-prim-pan). The driver exists in this tree but is not
+          # wired into the Samsung panel Kconfig/Makefile, so add it.
+          python3 - <<'EOF'
+          import io
+          kc = 'drivers/video/msm/mdss/samsung/Kconfig'
+          src = io.open(kc, encoding='utf-8').read()
+          if 'PANEL_S6D78A0_BV050SQM_QHD' not in src:
+              src += ('\nconfig PANEL_S6D78A0_BV050SQM_QHD\n'
+                      '\tdepends on FB_MSM_MDSS_SAMSUNG\n'
+                      '\tbool "S6D78A0 BV050SQM QHD"\n'
+                      '\tdefault n\n'
+                      '\t---help---\n'
+                      '\tLSI S6D78A0 LDI 540_960 5.0inch J2 Pro 2018\n')
+              io.open(kc, 'w', encoding='utf-8').write(src)
+          mf = 'drivers/video/msm/mdss/samsung/Makefile'
+          src = io.open(mf, encoding='utf-8').read()
+          if 'S6D78A0_BV050SQM/' not in src:
+              src += 'obj-$(CONFIG_PANEL_S6D78A0_BV050SQM_QHD) += S6D78A0_BV050SQM/\n'
+              io.open(mf, 'w', encoding='utf-8').write(src)
+          print('wired S6D78A0 panel driver')
+          EOF
           # Fix trace headers that use TRACE_INCLUDE_PATH "." (breaks because
           # define_trace.h resolves it relative to include/trace/)
           python3 - <<'EOF'
