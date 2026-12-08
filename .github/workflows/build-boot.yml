@@ -89,6 +89,8 @@ jobs:
           kc = 'drivers/video/msm/mdss/samsung/Kconfig'
           src = io.open(kc, encoding='utf-8').read()
           if 'PANEL_S6D78A0_BV050SQM_QHD' not in src:
+              if not src.endswith('\n'):
+                  src += '\n'
               src += ('\nconfig PANEL_S6D78A0_BV050SQM_QHD\n'
                       '\tdepends on FB_MSM_MDSS_SAMSUNG\n'
                       '\tbool "S6D78A0 BV050SQM QHD"\n'
@@ -99,10 +101,21 @@ jobs:
           mf = 'drivers/video/msm/mdss/samsung/Makefile'
           src = io.open(mf, encoding='utf-8').read()
           if 'S6D78A0_BV050SQM/' not in src:
+              if not src.endswith('\n'):
+                  src += '\n'
               src += 'obj-$(CONFIG_PANEL_S6D78A0_BV050SQM_QHD) += S6D78A0_BV050SQM/\n'
               io.open(mf, 'w', encoding='utf-8').write(src)
           print('wired S6D78A0 panel driver')
           EOF
+          # This S6D78A0 driver is newer than the surrounding kernel tree and
+          # touches two fields that do not exist here. They only configure
+          # optional features (per-panel brightness packet state and generic
+          # MDNIE init), so drop those two lines instead of porting the APIs.
+          sed -i -e '/brightness_packet_tx_cmds_dsi\.link_state = DSI_HS_MODE/d' \
+                 -e '/panel_func\.samsung_mdnie_init = NULL/d' \
+                 drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c
+          grep -c 'brightness_packet_tx_cmds_dsi\|samsung_mdnie_init' \
+                 drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c || true
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" "$KERNEL_DEFCONFIG"
           # j2y18lte device profile: the stock j2y18lte DTB describes SM5703
           # (MFD/charger/fuelgauge/vibrator/flash) and an S6D78A0/EA8061S panel, not

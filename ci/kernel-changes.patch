@@ -33,6 +33,17 @@ driver source exists in the tree but was never wired into the Samsung panel
 build. CI appends a PANEL_S6D78A0_BV050SQM_QHD Kconfig symbol and the matching
 obj-y line to the Makefile.
 
+drivers/video/msm/mdss/samsung/S6D78A0_BV050SQM/ss_dsi_panel_S6D78A0_BV050SQM.c:
+this panel driver was written against a newer samsung_display_driver_data
+layout. Two lines reference fields that do not exist in this tree and only set
+optional features, so CI deletes them:
+
+  - vdd->brightness[0].brightness_packet_tx_cmds_dsi.link_state = DSI_HS_MODE;
+  - vdd->panel_func.samsung_mdnie_init = NULL;
+
+Everything else (panel on/off, TFT PWM brightness via ktd3102) matches the
+local API. No behaviour change for the default brightness path.
+
 Configuration: the j4primelte default config is adjusted to the j2y18lte
 device tree (see ci/kernel.fragment). The stock j2y18lte DTB describes SM5703
 power hardware and an EA8061S panel, so the S2MU005 battery/charger/fuelgauge/
