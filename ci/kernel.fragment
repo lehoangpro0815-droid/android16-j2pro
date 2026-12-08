@@ -16,3 +16,8 @@ CONFIG_SECURITY_SELINUX_BOOTPARAM=y
 CONFIG_IKCONFIG=y
 CONFIG_IKCONFIG_PROC=y
 # CONFIG_DEBUG_INFO is not set
+# Samsung battery driver segfaults in probe on the j2y18lte DT (np NULL):
+# CONFIG_BATTERY_SAMSUNG is not set
+# CONFIG_BATTERY_SAMSUNG_V2 is not set
+# CONFIG_BATTERY_SWELLING is not set
+# CONFIG_BATTERY_AGE_FORECAST is not set
