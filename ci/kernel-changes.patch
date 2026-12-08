@@ -18,15 +18,11 @@ Rationale:
     #include "msm_camera_i2c.h" from sensor/msm_sensor.h was not found when
     building sensor/io/*.o. subdir-ccflags-y propagates the -I paths.
 
-drivers/battery/sec_battery.c: sec_battery_probe() dereferences battery->pdata,
-which is NULL when the platform device is registered with neither a DT node nor
-platform data (this happens on j2y18lte, DTB is j4primelte-shaped). Add an early
-
-    if (!pdev->dev.of_node && !dev_get_platdata(&pdev->dev))
-        return -ENODEV;
-
-guard. Without it the kernel oopses in sec_battery_probe during
-sec_battery_init() and panics with "Attempted to kill init!".
+Configuration: the j4primelte default config is adjusted to the j2y18lte
+device tree (see ci/kernel.fragment). The stock j2y18lte DTB describes SM5703
+power hardware and an EA8061S panel, so the S2MU005 battery/charger/fuelgauge/
+MUIC/LED drivers are replaced by the legacy battery driver plus the SM5703
+family. No kernel source change is needed for this; it is purely defconfig.
 
 Trace headers: every file containing a line
 

@@ -82,6 +82,10 @@ jobs:
           export PATH="$PWD/tc/bin:$PATH"
           cd kernel
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" "$KERNEL_DEFCONFIG"
+          # j2y18lte device profile: the stock j2y18lte DTB describes SM5703
+          # (MFD/charger/fuelgauge/vibrator/flash) and an EA8061s panel, not the
+          # j4primelte S2MU005 hardware. Keep board drivers matched to the DTB,
+          # otherwise Samsung probe code dereferences missing DT nodes and panics.
           ./scripts/config --file .config \
             --enable MEMCG \
             --enable MEMCG_KMEM \
@@ -96,8 +100,76 @@ jobs:
             --enable SECURITY_SELINUX_BOOTPARAM \
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
-            --disable DEBUG_INFO
+            --disable DEBUG_INFO \
+            --disable BATTERY_SAMSUNG_V2 \
+            --enable BATTERY_SAMSUNG_V2_LEGACY \
+            --disable FUELGAUGE_S2MU005 \
+            --enable FUELGAUGE_SM5703 \
+            --disable CHARGER_S2MU005 \
+            --enable CHARGER_SM5703 \
+            --enable CHARGER_SM5703_DUALPATH \
+            --enable MFD_SM5703 \
+            --enable REGULATOR_SM5703 \
+            --enable SM5703_VIBRATOR \
+            --disable S2MU005_INNER_BATTERY \
+            --disable MUIC_S2MU005 \
+            --disable MUIC_S2MU004 \
+            --disable LEDS_S2MU005 \
+            --disable LEDS_S2MU005_FLASH \
+            --enable MUIC_UNIVERSAL \
+            --enable MUIC_UNIVERSAL_SM5703 \
+            --enable MUIC_PINCTRL \
+            --enable MUIC_SLAVE_MODE_CONTROL_VBUS \
+            --enable PANEL_EA8061S_AMS498QV01_QHD \
+            --disable PANEL_HX83102D_BS060WKM_HDP \
+            --disable PANEL_S6D7AT0B01_BS060WKM_HDP \
+            --disable PANEL_S6D7AT0B01_PM6003XB1_HDP \
+            --enable TOUCHSCREEN_IST30XXH \
+            --disable TOUCHSCREEN_SEC_INCELL_TS \
+            --enable KEYBOARD_ABOV_TOUCH_T316 \
+            --disable SENSORS_CM36686 \
+            --enable SENSORS_K2HH \
+            --enable SENSORS_STK3013 \
+            --disable SENSORS_STK3328 \
+            --disable SENSORS_LIS2DS \
+            --disable SENSORS_LIS2DS_I2C \
+            --enable LEDS_KTD2692 \
+            --enable LEDS_KTD2692_FOR_FRONT \
+            --enable FLED_SM5703 \
+            --enable FLASHLIGHT \
+            --enable ACTIVE_FLASH \
+            --enable FRONT_FLASH \
+            --enable SM_FLASH_LED
           make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+          python3 - <<'EOF'
+          expect = {
+              'CONFIG_BATTERY_SAMSUNG': 'y',
+              'CONFIG_BATTERY_SAMSUNG_V2': 'n',
+              'CONFIG_BATTERY_SAMSUNG_V2_LEGACY': 'y',
+              'CONFIG_FUELGAUGE_SM5703': 'y',
+              'CONFIG_CHARGER_SM5703': 'y',
+              'CONFIG_MFD_SM5703': 'y',
+              'CONFIG_MUIC_UNIVERSAL': 'y',
+              'CONFIG_MUIC_UNIVERSAL_SM5703': 'y',
+              'CONFIG_PANEL_EA8061S_AMS498QV01_QHD': 'y',
+              'CONFIG_TOUCHSCREEN_IST30XXH': 'y',
+              'CONFIG_SM5703_VIBRATOR': 'y',
+              'CONFIG_LEDS_KTD2692': 'y',
+              'CONFIG_FLED_SM5703': 'y',
+          }
+          val = {}
+          for line in open('.config'):
+              line = line.strip()
+              if line.startswith('# ') and line.endswith(' is not set'):
+                  val[line[2:-11]] = 'n'
+              elif '=' in line and not line.startswith('#'):
+                  k, v = line.split('=', 1)
+                  val[k] = v
+          bad = [(k, val.get(k), v) for k, v in expect.items() if val.get(k) != v]
+          print('j2y18lte profile:', {k: val.get(k) for k in expect})
+          if bad:
+              raise SystemExit('config mismatch: %s' % bad)
+          EOF
           # Fix broken camera include paths in this kernel tree:
           #  - Makefile points at "isps" instead of "isp"
           #  - ccflags-y does not propagate into subdirectories, so headers like
@@ -105,24 +177,6 @@ jobs:
           find drivers/media/platform/msm/camera_v2 -name Makefile -print0 |
             xargs -0 sed -i -e 's#camera_v2/isps#camera_v2/isp#' -e 's/^ccflags-y/subdir-ccflags-y/'
           grep -c subdir-ccflags-y drivers/media/platform/msm/camera_v2/Makefile
-          # sec_battery_probe() dereferences battery->pdata which is NULL when the
-          # device is registered without DT node and without platform data.
-          python3 - <<'EOF'
-          import io
-          p = 'drivers/battery/sec_battery.c'
-          src = io.open(p, encoding='utf-8').read()
-          needle = ('static int sec_battery_probe(struct platform_device *pdev)\n'
-                    '{\n')
-          guard = ('\tif (!pdev->dev.of_node && !dev_get_platdata(&pdev->dev)) {\n'
-                   '\t\tdev_err(&pdev->dev, "%s: no DT node / platform data\\n", __func__);\n'
-                   '\t\treturn -ENODEV;\n'
-                   '\t}\n')
-          assert needle in src, 'probe marker not found'
-          assert 'no DT node / platform data' not in src, 'already patched'
-          src = src.replace(needle, needle + guard, 1)
-          io.open(p, 'w', encoding='utf-8').write(src)
-          print('patched sec_battery_probe')
-          EOF
           # Fix trace headers that use TRACE_INCLUDE_PATH "." (breaks because
           # define_trace.h resolves it relative to include/trace/)
           python3 - <<'EOF'
@@ -155,7 +209,7 @@ jobs:
           print('normalized TRACE_INCLUDE_PATH in %d files' % fixed)
           EOF
           echo "--- important options ---"
-          grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER|BATTERY_SAMSUNG)=" .config || true
+          grep -E "^CONFIG_(ARM64|COMPAT|MEMCG|CGROUP_DEVICE|CPUSETS|ANDROID_BINDER_IPC|ASHMEM|SECURITY_SELINUX|SYSVIPC|POSIX_MQUEUE|SECCOMP_FILTER|BATTERY_SAMSUNG|BATTERY_SAMSUNG_V2_LEGACY|MFD_SM5703|CHARGER_SM5703|FUELGAUGE_SM5703|MUIC_UNIVERSAL_SM5703|PANEL_EA8061S_AMS498QV01_QHD|TOUCHSCREEN_IST30XXH|SM5703_VIBRATOR)=" .config || true
 
       - name: Build kernel Image.gz
         run: |

@@ -16,6 +16,50 @@ CONFIG_SECURITY_SELINUX_BOOTPARAM=y
 CONFIG_IKCONFIG=y
 CONFIG_IKCONFIG_PROC=y
 # CONFIG_DEBUG_INFO is not set
-# NOTE: CONFIG_BATTERY_SAMSUNG stays enabled; drivers/battery/sec_battery.c is
-# patched instead (see ci/kernel-changes.patch) because disabling it removes
-# factory_mode/poweroff_charging symbols needed by other Samsung drivers.
+# --- j2y18lte device profile -------------------------------------------------
+# The boot DTB is the stock j2y18lte one: SM5703 MFD (charger, fuelgauge,
+# regulator, vibrator, flash LED), EA8061S panel, IST30XXH touch, K2HH/STK3013
+# sensors. The j4primelte default config selects S2MU005 equivalents, whose
+# probe code dereferences DT nodes that do not exist here and panics the kernel.
+# CONFIG_BATTERY_SAMSUNG stays enabled because poweroff_charging/factory_mode
+# symbols are referenced by touchkey/MUIC/charger drivers.
+CONFIG_BATTERY_SAMSUNG=y
+# CONFIG_BATTERY_SAMSUNG_V2 is not set
+CONFIG_BATTERY_SAMSUNG_V2_LEGACY=y
+# CONFIG_FUELGAUGE_S2MU005 is not set
+CONFIG_FUELGAUGE_SM5703=y
+# CONFIG_CHARGER_S2MU005 is not set
+CONFIG_CHARGER_SM5703=y
+CONFIG_CHARGER_SM5703_DUALPATH=y
+CONFIG_MFD_SM5703=y
+CONFIG_REGULATOR_SM5703=y
+CONFIG_SM5703_VIBRATOR=y
+# CONFIG_S2MU005_INNER_BATTERY is not set
+# CONFIG_MUIC_S2MU005 is not set
+# CONFIG_MUIC_S2MU004 is not set
+# CONFIG_LEDS_S2MU005 is not set
+# CONFIG_LEDS_S2MU005_FLASH is not set
+CONFIG_MUIC_UNIVERSAL=y
+CONFIG_MUIC_UNIVERSAL_SM5703=y
+CONFIG_MUIC_PINCTRL=y
+CONFIG_MUIC_SLAVE_MODE_CONTROL_VBUS=y
+CONFIG_PANEL_EA8061S_AMS498QV01_QHD=y
+# CONFIG_PANEL_HX83102D_BS060WKM_HDP is not set
+# CONFIG_PANEL_S6D7AT0B01_BS060WKM_HDP is not set
+# CONFIG_PANEL_S6D7AT0B01_PM6003XB1_HDP is not set
+CONFIG_TOUCHSCREEN_IST30XXH=y
+# CONFIG_TOUCHSCREEN_SEC_INCELL_TS is not set
+CONFIG_KEYBOARD_ABOV_TOUCH_T316=y
+# CONFIG_SENSORS_CM36686 is not set
+CONFIG_SENSORS_K2HH=y
+CONFIG_SENSORS_STK3013=y
+# CONFIG_SENSORS_STK3328 is not set
+# CONFIG_SENSORS_LIS2DS is not set
+# CONFIG_SENSORS_LIS2DS_I2C is not set
+CONFIG_LEDS_KTD2692=y
+CONFIG_LEDS_KTD2692_FOR_FRONT=y
+CONFIG_FLED_SM5703=y
+CONFIG_FLASHLIGHT=y
+CONFIG_ACTIVE_FLASH=y
+CONFIG_FRONT_FLASH=y
+CONFIG_SM_FLASH_LED=y
