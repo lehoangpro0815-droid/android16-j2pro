@@ -94,6 +94,347 @@ fn setup_loop_device(file_path: &str, loop_dev: &str) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// APEX support
+//
+// Android 11+ keeps bionic, the ART runtime, the VNDK and most core libraries
+// inside APEX packages, and the dynamic linker resolves them through
+// /apex/<name>/... .  A GSI therefore cannot start even /system/bin/init unless
+// the APEX payloads are mounted, and normally init's *first stage* does that
+// (loop-mounting each apex_payload.img) before chrooting.  This init does the
+// same thing itself, since it replaces the first stage of a normal boot image.
+// ---------------------------------------------------------------------------
+
+const LOOP_SET_FD: libc::c_ulong = 0x4C00;
+const LOOP_SET_STATUS64: libc::c_ulong = 0x4C04;
+const LO_FLAGS_READ_ONLY: u32 = 1;
+
+#[repr(C)]
+struct LoopInfo64 {
+    lo_device: u64,
+    lo_inode: u64,
+    lo_rdev: u64,
+    lo_offset: u64,
+    lo_sizelimit: u64,
+    lo_number: u32,
+    lo_encrypt_type: u32,
+    lo_encrypt_key_size: u32,
+    lo_flags: u32,
+    lo_file_name: [u8; 64],
+    lo_crypt_name: [u8; 64],
+    lo_encrypt_key: [u8; 32],
+    lo_init: [u64; 2],
+}
+
+fn rd_u16(buf: &[u8], off: usize) -> u64 {
+    u16::from_le_bytes([buf[off], buf[off + 1]]) as u64
+}
+
+fn rd_u32(buf: &[u8], off: usize) -> u64 {
+    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as u64
+}
+
+/// Offset and length of `apex_payload.img` inside an .apex file.
+///
+/// An APEX is a ZIP with an "APEX" prefix, and the payload image is stored
+/// uncompressed.  The ZIP keeps its own offsets relative to its start, so the
+/// real position is `local_header_offset + (eocd_pos - cd_size - cd_offset)`.
+fn apex_payload_range(path: &str) -> Option<(u64, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    if len < 4096 {
+        return None;
+    }
+
+    let tail_len = std::cmp::min(len, 512 * 1024);
+    let tail_start = len - tail_len;
+    let mut tail = vec![0u8; tail_len as usize];
+    f.seek(SeekFrom::Start(tail_start)).ok()?;
+    f.read_exact(&mut tail).ok()?;
+
+    let mut eocd = None;
+    let mut i = tail.len().saturating_sub(22);
+    loop {
+        if &tail[i..i + 4] == b"PK\x05\x06" {
+            eocd = Some(i);
+            break;
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    let eocd = match eocd {
+        Some(v) => v,
+        None => return payload_by_scan(f, len),
+    };
+
+    let entries = rd_u16(&tail, eocd + 10);
+    let cd_size = rd_u32(&tail, eocd + 12);
+    let cd_off = rd_u32(&tail, eocd + 16);
+    let eocd_abs = tail_start + eocd as u64;
+    let base = eocd_abs as i64 - cd_size as i64 - cd_off as i64;
+    if base < 0 {
+        return payload_by_scan(f, len);
+    }
+
+    let mut cd = vec![0u8; cd_size as usize];
+    f.seek(SeekFrom::Start((base + cd_off as i64) as u64)).ok()?;
+    f.read_exact(&mut cd).ok()?;
+
+    let mut p = 0usize;
+    for _ in 0..entries {
+        if p + 46 > cd.len() || &cd[p..p + 4] != b"PK\x01\x02" {
+            break;
+        }
+        let method = rd_u16(&cd, p + 10);
+        let csize = rd_u32(&cd, p + 20);
+        let usize_ = rd_u32(&cd, p + 24);
+        let fnlen = rd_u16(&cd, p + 28) as usize;
+        let extlen = rd_u16(&cd, p + 30) as usize;
+        let cmtlen = rd_u16(&cd, p + 32) as usize;
+        let loff = rd_u32(&cd, p + 42);
+        if p + 46 + fnlen <= cd.len()
+            && &cd[p + 46..p + 46 + fnlen] == b"apex_payload.img"
+            && method == 0
+            && csize == usize_
+        {
+            let lh = (base + loff as i64) as u64;
+            let mut hdr = [0u8; 30];
+            f.seek(SeekFrom::Start(lh)).ok()?;
+            f.read_exact(&mut hdr).ok()?;
+            if &hdr[0..4] != b"PK\x03\x04" {
+                // Offsets are not file-relative; let the byte scan take over.
+                break;
+            }
+            let lfn = rd_u16(&hdr, 26);
+            let lex = rd_u16(&hdr, 28);
+            return Some((lh + 30 + lfn + lex, usize_));
+        }
+        p += 46 + fnlen + extlen + cmtlen;
+    }
+
+    payload_by_scan(f, len)
+}
+
+/// Fallback for APEX files whose central directory offsets are not relative to
+/// the start of the file (APK signing block, extra prefix, ...): look for the
+/// literal local header of the payload entry and read its lengths there.
+fn payload_by_scan(mut f: std::fs::File, len: u64) -> Option<(u64, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    // The payload is at most the file size; refuse anything absurd.
+    if len > 256 * 1024 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    f.seek(SeekFrom::Start(0)).ok()?;
+    f.read_exact(&mut buf).ok()?;
+
+    let magic = b"PK\x03\x04apex_payload.img";
+    let mut i = 0usize;
+    while i + magic.len() <= buf.len() {
+        if &buf[i..i + magic.len()] == magic {
+            let name_len = rd_u16(&buf, i + 26) as usize;
+            let extra_len = rd_u16(&buf, i + 28) as usize;
+            let method = rd_u16(&buf, i + 8);
+            let usize_ = rd_u32(&buf, i + 22);
+            if method == 0 && usize_ > 0 {
+                let off = i as u64 + 30 + name_len as u64 + extra_len as u64;
+                if off + usize_ <= len {
+                    return Some((off, usize_));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Attach `backing` at `offset` to `loop_dev` read-only; returns true on success.
+fn loop_attach_slice(backing: &str, loop_dev: &str, offset: u64, size: u64) -> bool {
+    unsafe {
+        let c_file = CString::new(backing).unwrap();
+        let c_loop = CString::new(loop_dev).unwrap();
+
+        let fd_backing = libc::open(c_file.as_ptr(), libc::O_RDONLY);
+        if fd_backing < 0 {
+            return false;
+        }
+        let fd_loop = libc::open(c_loop.as_ptr(), libc::O_RDWR);
+        if fd_loop < 0 {
+            libc::close(fd_backing);
+            return false;
+        }
+
+        if libc::ioctl(fd_loop, LOOP_SET_FD as i32, fd_backing) != 0 {
+            libc::close(fd_loop);
+            libc::close(fd_backing);
+            return false;
+        }
+
+        let mut info: LoopInfo64 = std::mem::zeroed();
+        info.lo_offset = offset;
+        info.lo_sizelimit = size;
+        info.lo_flags = LO_FLAGS_READ_ONLY;
+        let bytes = backing.as_bytes();
+        let n = bytes.len().min(63);
+        info.lo_file_name[..n].copy_from_slice(&bytes[..n]);
+
+        let ret = libc::ioctl(
+            fd_loop,
+            LOOP_SET_STATUS64 as i32,
+            &info as *const LoopInfo64,
+        );
+        libc::close(fd_loop);
+        libc::close(fd_backing);
+        ret == 0
+    }
+}
+
+fn mount_read_only(loop_dev: &str, target: &str) -> bool {
+    for fstype in ["ext4", "erofs"] {
+        if mount(loop_dev, target, fstype, libc::MS_RDONLY) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Mount every APEX of the system image under `<root>/apex`.
+fn mount_system_apexes(root: &str) -> (usize, usize) {
+    let src = format!("{}/system/apex", root);
+    let dst = format!("{}/apex", root);
+    let _ = std::fs::create_dir_all(&dst);
+
+    let mut ok = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+
+    let mut entries: Vec<_> = match std::fs::read_dir(&src) {
+        Ok(rd) => rd.flatten().collect(),
+        Err(e) => {
+            sys::log_kmsg(&format!("APEX: cannot list {}: {}", src, e));
+            return (0, 0);
+        }
+    };
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let fname = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let path_str = match path.to_str() {
+            Some(p) => p.to_string(),
+            None => continue,
+        };
+
+        // Flattened apex (a plain directory) or a packaged .apex file?
+        if path.is_dir() {
+            let target = format!("{}/{}", dst, fname);
+            let _ = std::fs::create_dir_all(&target);
+            if mount(&path_str, &target, "none", libc::MS_BIND | libc::MS_REC) {
+                ok += 1;
+            } else {
+                failed += 1;
+            }
+            continue;
+        }
+        if fname.ends_with(".capex") {
+            // Compressed APEX (zstd payload): only Android's own apexd can
+            // unpack these, so leave them alone and let it do the work once
+            // /data is available.  Nothing that runs before apexd lives here.
+            skipped += 1;
+            continue;
+        }
+        if !fname.ends_with(".apex") {
+            continue;
+        }
+        let name = fname.trim_end_matches(".apex").to_string();
+        let target = format!("{}/{}", dst, name);
+
+        let (offset, size) = match apex_payload_range(&path_str) {
+            Some(v) => v,
+            None => {
+                sys::log_kmsg(&format!("APEX: no stored apex_payload.img in {}", path_str));
+                failed += 1;
+                continue;
+            }
+        };
+
+        let mut mounted = false;
+        for n in 0..64u32 {
+            let loop_dev = format!("/dev/block/loop{}", n);
+            if !std::path::Path::new(&loop_dev).exists() {
+                continue;
+            }
+            if loop_attach_slice(&path_str, &loop_dev, offset, size) {
+                let _ = std::fs::create_dir_all(&target);
+                if mount_read_only(&loop_dev, &target) {
+                    sys::log_kmsg(&format!(
+                        "APEX: {} -> {} (offset {}, size {})",
+                        fname, target, offset, size
+                    ));
+                    mounted = true;
+                }
+                break;
+            }
+        }
+        if mounted {
+            ok += 1;
+        } else {
+            sys::log_kmsg(&format!("APEX: FAILED to mount {}", fname));
+            failed += 1;
+        }
+    }
+
+    sys::log_kmsg(&format!(
+        "APEX: {} mounted, {} failed, {} compressed (.capex) left for apexd",
+        ok, failed, skipped
+    ));
+    (ok, failed)
+}
+
+/// Vendor fstab files use Qualcomm platform paths, while this init publishes
+/// /dev/block/bootdevice/by-name/*.  Make every alias point at the same node so
+/// Android's fs_mgr can resolve the entries it is given.
+fn mirror_partition_paths(root: &str) {
+    let src = format!("{}/dev/block/bootdevice/by-name", root);
+    let aliases = [
+        format!("{}/dev/block/platform/soc/7824900.sdhci/by-name", root),
+        format!("{}/dev/block/platform/7824900.sdhci/by-name", root),
+        format!("{}/dev/block/platform/soc/by-name", root),
+        format!("{}/dev/block/by-name", root),
+    ];
+
+    let entries: Vec<String> = match std::fs::read_dir(&src) {
+        Ok(rd) => rd
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect(),
+        Err(_) => return,
+    };
+
+    // Inside /system_root the link text must not carry the /system_root prefix:
+    // after chroot(2) Android resolves it as an absolute path from "/".
+    let target_base = if root.is_empty() {
+        src.clone()
+    } else {
+        "/dev/block/bootdevice/by-name".to_string()
+    };
+
+    for alias in &aliases {
+        let _ = std::fs::create_dir_all(alias);
+        for name in &entries {
+            let link = format!("{}/{}", alias, name);
+            if !std::path::Path::new(&link).exists() {
+                let _ = std::os::unix::fs::symlink(format!("{}/{}", target_base, name), &link);
+            }
+        }
+    }
+}
+
 fn makedev(maj: u32, min: u32) -> libc::dev_t {
     let dev = (((maj & 0xfffff000) as u64) << 32)
         | (((maj & 0x00000fff) as u64) << 8)
@@ -334,7 +675,7 @@ fn start_early_watchdog() {
 
 fn main() {
     sys::log_kmsg("==================================================");
-    sys::log_kmsg("   ANDROID 16 TREBLE FIRST-STAGE BOOTLOADER       ");
+    sys::log_kmsg("   ANDROID TREBLE FIRST-STAGE BOOTLOADER           ");
     sys::log_kmsg("==================================================");
 
     // 1. Mount virtual filesystems
@@ -671,14 +1012,34 @@ fn main() {
         }
     }
     sys::log_kmsg("Populated all partition block nodes and by-name symlinks.");
+    mirror_partition_paths("");
+    mirror_partition_paths("/system_root");
 
     mount("/data", "/system_root/data", "none", libc::MS_BIND);
     mount_with_opts("tmpfs", "/system_root/mnt", "tmpfs", libc::MS_NOSUID, "mode=0755");
     mount_with_opts("tmpfs", "/system_root/apex", "tmpfs", libc::MS_NOSUID, "mode=0755");
 
-    // Pre-mount /data/runtime_apex into /apex/com.android.runtime
+    // bionic/ART/VNDK live in APEX packages of an Android 11+ system image, so
+    // they must be mounted before anything can be executed from /system/bin.
+    let (apex_ok, apex_failed) = mount_system_apexes("/system_root");
+    status_lines.push(format!(
+        "[{}] APEX mounted: {} ok, {} failed",
+        if apex_failed == 0 { "+" } else { "!" },
+        apex_ok,
+        apex_failed
+    ));
+    draw_status(&status_lines);
+    stage("apex_mounted");
+
+    // Pre-mount /data/runtime_apex into /apex/com.android.runtime (fallback only:
+    // skip it when the real com.android.runtime APEX was mounted above, so the
+    // stale copy in /data cannot shadow the image's own bionic/ART).
     let _ = std::fs::create_dir_all("/system_root/apex/com.android.runtime");
-    if std::path::Path::new("/data/runtime_apex").exists() {
+    let runtime_apex_live = std::path::Path::new("/system_root/apex/com.android.runtime/bin").exists();
+    if runtime_apex_live {
+        sys::log_kmsg("APEX: com.android.runtime mounted from /system/apex, skipping /data copy");
+    }
+    if !runtime_apex_live && std::path::Path::new("/data/runtime_apex").exists() {
         let mounted_apex = mount("/data/runtime_apex", "/system_root/apex/com.android.runtime", "none", libc::MS_BIND | libc::MS_REC);
         sys::log_kmsg(&format!("Pre-mounted /data/runtime_apex to /apex/com.android.runtime: {}", mounted_apex));
     }
@@ -693,7 +1054,9 @@ fn main() {
 
     // Pre-mount /data/vndk28_apex into /apex/com.android.vndk.v28
     let _ = std::fs::create_dir_all("/system_root/apex/com.android.vndk.v28");
-    if std::path::Path::new("/data/vndk28_apex").exists() {
+    let vndk_live = std::path::Path::new("/system_root/apex/com.android.vndk.v28/lib64").exists()
+        || std::path::Path::new("/system_root/apex/com.android.vndk.v28/lib").exists();
+    if !vndk_live && std::path::Path::new("/data/vndk28_apex").exists() {
         let mounted_vndk = mount("/data/vndk28_apex", "/system_root/apex/com.android.vndk.v28", "none", libc::MS_BIND | libc::MS_REC);
         sys::log_kmsg(&format!("Pre-mounted /data/vndk28_apex to /apex/com.android.vndk.v28: {}", mounted_vndk));
     }
