@@ -409,9 +409,12 @@ fn main() {
     ensure_nod("/dev/block/zram0", libc::S_IFBLK | 0o660, 254, 0);
     ensure_nod("/dev/zram0", libc::S_IFBLK | 0o660, 254, 0);
 
+    ensure_nod("/dev/block/mmcblk0p49", libc::S_IFBLK | 0o660, 259, 17);
+
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p45", "/dev/block/bootdevice/by-name/system");
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p48", "/dev/block/bootdevice/by-name/userdata");
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p23", "/dev/block/bootdevice/by-name/boot");
+    let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p49", "/dev/block/bootdevice/by-name/vendor");
 
 
     // 2. Mount System partition (Android 16 GSI)
@@ -453,27 +456,42 @@ fn main() {
     draw_status(&status_lines);
     stage("zram_swap_ready");
 
-    // 4. Setup loop device for Vendor
-    if std::path::Path::new("/data/vendor.img").exists() {
+    // 4. Mount Treble /vendor.  A dedicated vendor partition (p49, created by
+    // make_vendor_partition.sh) is preferred now that it exists; the old
+    // /data/vendor.img loop mount is kept as a fallback for installs that have
+    // not repartitioned yet.
+    let _ = std::fs::create_dir_all("/system_root/vendor");
+    let mut vendor_mounted = false;
+    for vendor_dev in [
+        "/dev/block/bootdevice/by-name/vendor",
+        "/dev/block/mmcblk0p49",
+    ] {
+        if std::path::Path::new(vendor_dev).exists()
+            && mount(vendor_dev, "/system_root/vendor", "ext4", libc::MS_RDONLY)
+        {
+            status_lines.push(format!("[+] Mounted /vendor ({})", vendor_dev));
+            vendor_mounted = true;
+            break;
+        }
+    }
+    if !vendor_mounted && std::path::Path::new("/data/vendor.img").exists() {
         let loop_dev = if std::path::Path::new("/dev/block/loop0").exists() {
             "/dev/block/loop0"
         } else {
             "/dev/loop0"
         };
-        if setup_loop_device("/data/vendor.img", loop_dev) {
-            let _ = std::fs::create_dir_all("/system_root/vendor");
-            let v_mounted = mount(loop_dev, "/system_root/vendor", "ext4", libc::MS_RDONLY);
-            if v_mounted {
-                status_lines.push("[+] Mounted Treble /vendor (loop0)".to_string());
-            } else {
-                status_lines.push("[!] FAILED to mount /system_root/vendor".to_string());
-            }
+        if setup_loop_device("/data/vendor.img", loop_dev)
+            && mount(loop_dev, "/system_root/vendor", "ext4", libc::MS_RDONLY)
+        {
+            status_lines.push("[+] Mounted Treble /vendor (loop0 /data/vendor.img)".to_string());
+            vendor_mounted = true;
         }
-    } else {
-        status_lines.push("[!] /data/vendor.img not found".to_string());
+    }
+    if !vendor_mounted {
+        status_lines.push("[!] /vendor not mounted (no p49, no /data/vendor.img)".to_string());
     }
     draw_status(&status_lines);
-    stage("vendor_loop_ready");
+    stage("vendor_ready");
 
     // 5. Inspect Android 16 init binary architecture
     let init_path = "/system_root/system/bin/init";
