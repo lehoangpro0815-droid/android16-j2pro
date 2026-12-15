@@ -435,6 +435,91 @@ fn mirror_partition_paths(root: &str) {
     }
 }
 
+/// Size of the ext4 filesystem stored on `dev`, from its superblock.
+fn ext4_fs_size(dev: &str) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut f = std::fs::File::open(dev).ok()?;
+    let mut sb = [0u8; 1024];
+    f.seek(SeekFrom::Start(1024)).ok()?;
+    f.read_exact(&mut sb).ok()?;
+
+    if u16::from_le_bytes([sb[0x38], sb[0x39]]) != 0xEF53 {
+        return None;
+    }
+    let blocks = u32::from_le_bytes([sb[4], sb[5], sb[6], sb[7]]) as u64;
+    let log = u32::from_le_bytes([sb[24], sb[25], sb[26], sb[27]]);
+    if log > 6 || blocks == 0 {
+        return None;
+    }
+    Some(blocks * (1024u64 << log))
+}
+
+/// True when an ext4 filesystem starts at `offset` on `dev`.
+fn ext4_at(dev: &str, offset: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut f = match std::fs::File::open(dev) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    let mut magic = [0u8; 2];
+    if f.seek(SeekFrom::Start(offset + 1080)).is_err() {
+        return false;
+    }
+    if f.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    u16::from_le_bytes(magic) == 0xEF53
+}
+
+/// Mount the vendor image that `pack-gsi` appends to the *free tail* of the
+/// system partition.
+///
+/// The GSI only occupies 3,122,057,216 of the 3,514,826,752 bytes of p45.  The
+/// flasher writes vendor.img at the first MiB boundary after the end of the
+/// system filesystem, so the blobs live inside the system partition itself:
+/// no vendor partition, nothing in /data, and the GSI stays byte-identical.
+/// The offset is derived from the filesystem superblock, never hard-coded.
+fn mount_vendor_from_system_tail(sys_dev: &str) -> bool {
+    let fs_size = match ext4_fs_size(sys_dev) {
+        Some(v) => v,
+        None => {
+            sys::log_kmsg("VENDOR: cannot read the system ext4 superblock");
+            return false;
+        }
+    };
+    // 1 MiB aligned, matching the seek used by update-binary.
+    let offset = (fs_size + 0xF_FFFF) & !0xF_FFFFu64;
+    sys::log_kmsg(&format!(
+        "VENDOR: system fs is {} bytes, looking for a vendor image at {}",
+        fs_size, offset
+    ));
+
+    if !ext4_at(sys_dev, offset) {
+        return false;
+    }
+
+    for n in 0..64u32 {
+        let loop_dev = format!("/dev/block/loop{}", n);
+        if !std::path::Path::new(&loop_dev).exists() {
+            continue;
+        }
+        // sizelimit 0 = up to the end of the block device.
+        if loop_attach_slice(sys_dev, &loop_dev, offset, 0) {
+            if mount_read_only(&loop_dev, "/system_root/vendor") {
+                sys::log_kmsg(&format!(
+                    "VENDOR: mounted the tail image of {} via {} at offset {}",
+                    sys_dev, loop_dev, offset
+                ));
+                return true;
+            }
+            return false;
+        }
+    }
+    false
+}
+
 fn makedev(maj: u32, min: u32) -> libc::dev_t {
     let dev = (((maj & 0xfffff000) as u64) << 32)
         | (((maj & 0x00000fff) as u64) << 8)
@@ -835,6 +920,21 @@ fn main() {
             status_lines.push(format!("[+] Mounted /vendor ({})", vendor_dev));
             vendor_mounted = true;
             break;
+        }
+    }
+
+    // The blobs may also live inside the free tail of the system partition
+    // (written by pack-gsi), which needs no vendor partition and no /data.
+    if !vendor_mounted {
+        let sys_dev = "/dev/block/bootdevice/by-name/system";
+        let sys_dev = if std::path::Path::new(sys_dev).exists() {
+            sys_dev
+        } else {
+            "/dev/block/mmcblk0p45"
+        };
+        if std::path::Path::new(sys_dev).exists() && mount_vendor_from_system_tail(sys_dev) {
+            status_lines.push("[+] Mounted /vendor (tail of the system partition)".to_string());
+            vendor_mounted = true;
         }
     }
 
