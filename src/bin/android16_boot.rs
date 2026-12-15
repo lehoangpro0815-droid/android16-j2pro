@@ -750,12 +750,21 @@ fn main() {
     ensure_nod("/dev/block/zram0", libc::S_IFBLK | 0o660, 254, 0);
     ensure_nod("/dev/zram0", libc::S_IFBLK | 0o660, 254, 0);
 
-    ensure_nod("/dev/block/mmcblk0p49", libc::S_IFBLK | 0o660, 259, 17);
+    // p49 only exists after make_vendor_partition.sh; creating the node
+    // unconditionally would make the mount attempt look real on stock tables.
+    if std::path::Path::new("/sys/class/block/mmcblk0p49").exists() {
+        ensure_nod("/dev/block/mmcblk0p49", libc::S_IFBLK | 0o660, 259, 17);
+    }
 
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p45", "/dev/block/bootdevice/by-name/system");
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p48", "/dev/block/bootdevice/by-name/userdata");
     let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p23", "/dev/block/bootdevice/by-name/boot");
-    let _ = std::os::unix::fs::symlink("/dev/block/mmcblk0p49", "/dev/block/bootdevice/by-name/vendor");
+    if std::path::Path::new("/dev/block/mmcblk0p49").exists() {
+        let _ = std::os::unix::fs::symlink(
+            "/dev/block/mmcblk0p49",
+            "/dev/block/bootdevice/by-name/vendor",
+        );
+    }
 
 
     // 2. Mount System partition (Android 16 GSI)
@@ -797,12 +806,25 @@ fn main() {
     draw_status(&status_lines);
     stage("zram_swap_ready");
 
-    // 4. Mount Treble /vendor.  A dedicated vendor partition (p49, created by
-    // make_vendor_partition.sh) is preferred now that it exists; the old
-    // /data/vendor.img loop mount is kept as a fallback for installs that have
-    // not repartitioned yet.
+    // 4. Mount /vendor.
+    //
+    // The handset is **not** Treble: the stock partition table has no vendor
+    // partition at all, so /vendor has to be synthesised at boot.  Three
+    // sources are tried, in order:
+    //
+    //   1. a real p49 partition  (only on a repartitioned device, see
+    //      make_vendor_partition.sh),
+    //   2. /data/vendor.img      (ext4 image, survives reboots, wiped by a
+    //      Format Data),
+    //   3. /data/vendor/         (a plain directory with etc/, lib/, bin/ ...
+    //      bind-mounted read-only — no image, no dataset size limit, and it
+    //      can be updated with adb push).
+    //
+    // Without any of them the GSI has no HALs and cannot get past init, so the
+    // reason is recorded clearly in the boot log.
     let _ = std::fs::create_dir_all("/system_root/vendor");
     let mut vendor_mounted = false;
+
     for vendor_dev in [
         "/dev/block/bootdevice/by-name/vendor",
         "/dev/block/mmcblk0p49",
@@ -815,6 +837,7 @@ fn main() {
             break;
         }
     }
+
     if !vendor_mounted && std::path::Path::new("/data/vendor.img").exists() {
         let loop_dev = if std::path::Path::new("/dev/block/loop0").exists() {
             "/dev/block/loop0"
@@ -824,12 +847,40 @@ fn main() {
         if setup_loop_device("/data/vendor.img", loop_dev)
             && mount(loop_dev, "/system_root/vendor", "ext4", libc::MS_RDONLY)
         {
-            status_lines.push("[+] Mounted Treble /vendor (loop0 /data/vendor.img)".to_string());
+            status_lines.push("[+] Mounted /vendor (loop0 /data/vendor.img)".to_string());
             vendor_mounted = true;
         }
     }
+
     if !vendor_mounted {
-        status_lines.push("[!] /vendor not mounted (no p49, no /data/vendor.img)".to_string());
+        let dir = "/data/vendor";
+        let looks_like_vendor = std::path::Path::new("/data/vendor/etc/build.prop").exists()
+            || std::path::Path::new("/data/vendor/build.prop").exists();
+        if looks_like_vendor {
+            if mount(dir, "/system_root/vendor", "none", libc::MS_BIND | libc::MS_REC) {
+                // Read-only again for the chroot: userspace must not edit blobs.
+                let _ = mount(
+                    "none",
+                    "/system_root/vendor",
+                    "none",
+                    libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY,
+                );
+                status_lines.push("[+] Mounted /vendor (bind /data/vendor)".to_string());
+                vendor_mounted = true;
+            }
+        } else if std::path::Path::new(dir).exists() {
+            status_lines.push("[!] /data/vendor exists but has no build.prop".to_string());
+        }
+    }
+
+    if !vendor_mounted {
+        status_lines.push(
+            "[!] no /vendor: no p49, no /data/vendor.img, no /data/vendor".to_string(),
+        );
+        sys::log_kmsg(
+            "VENDOR: this device has no vendor partition (non-Treble); push vendor.img to \
+             /data/vendor.img or unzip the blobs to /data/vendor/ and reboot",
+        );
     }
     draw_status(&status_lines);
     stage("vendor_ready");
